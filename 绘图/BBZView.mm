@@ -27,6 +27,8 @@ void KernelLoggerSetHandler(void (^handler)(NSString *line));
 void KernelLogLine(const char *line);
 bool 游戏已连接(void);          // 模块基址 + pid + 任务端口 三件齐
 void 重连游戏进程(void);        // 清空端口与模块缓存，后台线程重扫（无内核动作）
+void 内核原语已就绪(void);      // kfd 初始化成功后打开内核读标志
+void 内核原语已失效(void);      // kfd 失败时确保内核读全部短路
 #ifdef __cplusplus
 }
 #endif
@@ -2710,6 +2712,29 @@ static NSString *SLK_偏移摘要(BOOL 已校验) {
         }
     });
     KernelLogLine("王者内核已启动");
+
+    // ---- kfd 内核初始化 ----
+    //
+    // 强引用持有 DOJailbreaker，防止它被回收后 isSuccess 丢失。
+    // 放在后台队列：physpuppet 要泄漏 3072 页，实测要几秒，同步跑会卡住 UI。
+    //
+    // 为什么不再依赖 task_for_pid：王者荣耀有 ACE 反调试，
+    // 虽然本进程带 task_for_pid-allow 能拿到端口，但虚拟机读在某些页上
+    // 会失败（实测根世界读不到，指纹=0）。kfd 走内核页表转换，不受影响。
+    KernelLogLine("内核: 开始 kfd 初始化...");
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [DOJailbreaker.sharedInstance run];
+        BOOL ok = ((DOJailbreaker *)DOJailbreaker.sharedInstance).isSuccess;
+        if (ok) {
+            内核原语已就绪();
+        } else {
+            内核原语已失效();
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            KernelLogLine(ok ? @"内核: kfd 初始化成功，kread/kwrite 已接管"
+                             : @"内核: kfd 初始化失败，仅能用 task_for_pid 读内存");
+        });
+    });
 }
 
 - (void)viewDidAppear:(BOOL)animated {
