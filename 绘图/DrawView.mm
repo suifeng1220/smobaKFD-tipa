@@ -3012,6 +3012,11 @@ static void 位置日志(uint64_t 数组, int 数量, const float* m, float 宽,
                 cfg_mapX * 缩放系数, cfg_mapY * 缩放系数, cfg_mapW * 缩放系数,
                 cfg_mapX, cfg_mapY, cfg_mapW);
     }
+    // 矩阵诊断：把 16 个分量按行打出来，用来核对投影用的 w 分量是否正确。
+    // 正常透视矩阵 m15 应接近 0；如果读到几十上百，说明读到的不是相机矩阵。
+    fprintf(f, "### MTX ");
+    for (int mi = 0; mi < 16; ++mi) fprintf(f, "%.4f%s", m[mi], (mi % 4 == 3) ? " | " : " ");
+    fprintf(f, "\n");
     fprintf(f, "--- %.2f 命中=0x%llX 阵营=%u 翻转=%.0f(%s) 跨度=%.0f 边界=±%d 解密器=%s 主/镜/交叉失败/未命中=%ld/%ld/%ld/%ld ---\n",
             now, (unsigned long long)坐标命中偏移, 调试我方阵营, 小图翻转(),
             小图翻转已锁 ? "整局锁定" : "未标定", cfg_mapSpan, cfg_coord_max,
