@@ -615,11 +615,15 @@ static void 读配置() {
     cfg_fov_on    = 读布尔(cfg, @"fov_on");
     cfg_status    = 读布尔(cfg, @"status");
     cfg_fov       = 读浮点(cfg, @"fov", 1.2f);
-    cfg_mapX      = 读浮点(cfg, @"mapX", 32.0f);
-    cfg_mapY      = 读浮点(cfg, @"mapY", 2.0f);
-    cfg_mapSize   = 读浮点(cfg, @"mapSize", 123.0f);
-    cfg_mapW      = 读浮点(cfg, @"mapW", cfg_mapSize);   // 老配置没有 mapW，先用 mapSize 顶着
-    cfg_mapH      = 读浮点(cfg, @"mapH", cfg_mapSize);
+    // tune.txt 显式指定过地图参数时，不让 plist 覆盖它。
+    // 否则「tune.txt 每 2 秒设一次、读配置每 1 秒冲一次」会来回跳。
+    if (!调参定地图) {
+        cfg_mapX      = 读浮点(cfg, @"mapX", 32.0f);
+        cfg_mapY      = 读浮点(cfg, @"mapY", 2.0f);
+        cfg_mapSize   = 读浮点(cfg, @"mapSize", 123.0f);
+        cfg_mapW      = 读浮点(cfg, @"mapW", cfg_mapSize);   // 老配置没有 mapW，先用 mapSize 顶着
+        cfg_mapH      = 读浮点(cfg, @"mapH", cfg_mapSize);
+    }
     cfg_skillX    = 读浮点(cfg, @"skillX", 11.0f);
     cfg_skillY    = 读浮点(cfg, @"skillY", 27.0f);
     cfg_team      = (int)读浮点(cfg, @"team", 0.0f);
@@ -696,9 +700,14 @@ static void 读调参() {
         } else if (!strncmp(k, "mapX", 4)) {
             if (v >= 0.0f && v <= 2000.0f) { cfg_mapX = v; 调参定地图 = true; }
         } else if (!strncmp(k, "mapY", 4)) {
-            if (v >= 0.0f && v <= 2000.0f) { cfg_mapY = v; 调参定地图 = true; }
+            // 允许负数：小地图可能贴到屏幕顶部甚至被裁，上边要用负偏移
+            if (v >= -2000.0f && v <= 2000.0f) { cfg_mapY = v; 调参定地图 = true; }
         } else if (!strncmp(k, "mapSize", 7)) {
             if (v >= 20.0f && v <= 999.0f) { cfg_mapSize = v; cfg_mapH = v; 调参定地图 = true; }
+        } else if (!strncmp(k, "mapW", 4)) {
+            if (v >= 20.0f && v <= 1999.0f) { cfg_mapW = v; 调参定地图 = true; }
+        } else if (!strncmp(k, "mapH", 4)) {
+            if (v >= 20.0f && v <= 1999.0f) { cfg_mapH = v; cfg_mapSize = v; 调参定地图 = true; }
         } else if (!strncmp(k, "coord_max", 9)) {
             if (v >= 20000.0f && v <= 300000.0f) cfg_coord_max = (int)v;
         } else if (!strncmp(k, "camp_strict", 11)) {
@@ -2980,14 +2989,15 @@ void Draw::StartBooks() {
         //   基准 = 短边/缩放 = 1290/3 = 430 点
         //   旧值 0.32721 → 边长 422 px，比如 344 大了 23%，还整体向左上偏 60/54 px，用户看到的就是"框比地图大一圈"
         // 实测标定（2796x1290 @3x，iPhone 14 Pro Max，S45 当前游戏版本）：
-        //   小地图面板 = 左176 上56 右582 下412 → 宽406 高356 像素
-        //   换成点：x=58.7 y=18.7 w=135.3 h=118.7，基准=短边/缩放=430点
-        // 注意是矩形不是正方形 —— 老代码用同一个 mapSize 当宽高，
-        // 宽度少算 61px（15%），用户看到的就是"框比地图窄一截"。
-        cfg_mapX = 基准 * 0.136442f;
-        cfg_mapY = 基准 * 0.043419f;
-        cfg_mapW = 基准 * 0.314721f;
-        cfg_mapH = 基准 * 0.275977f;
+        //   小地图面板 = 左176 右582 → 宽406 像素
+        //                上  6 下412 → 高406 像素（顶部贴屏幕边缘）
+        //   换成点：x=58.7 y=2.0 w=135.3 h=135.3，基准=短边/缩放=430点
+        // 上一版把上边当 56px、高当 356px，结果框的上边切在地图内部，
+        // 黄线上方还留着一大片红色防御塔图标 —— 用户反馈"上面的没有对齐"。
+        cfg_mapX = 基准 * 0.136442f;   // 58.7pt → 176px  左
+        cfg_mapY = 基准 * 0.004651f;   //  2.0pt →   6px  上（贴屏幕顶部）
+        cfg_mapW = 基准 * 0.314721f;   // 135.3pt → 406px 宽
+        cfg_mapH = 基准 * 0.314721f;   // 135.3pt → 406px 高（正方形）
         cfg_mapSize = cfg_mapH;              // 兼容旧字段
         回写地图配置(cfg_mapX, cfg_mapY, cfg_mapW, cfg_mapH);
     }
