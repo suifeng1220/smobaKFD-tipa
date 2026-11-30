@@ -126,7 +126,13 @@ static bool cfg_status = false;            // 左下角状态浮层开关（默�
 // 小地图世界换算：坐标为毫米，地图全幅跨度（毫米）。实测我方/敌方泉水在 ±55400 mm，
 // 泉水在原生小图上距边约 12%，故全幅 ≈ 150000（= 王者 12000 单位 × 12.5mm）。
 // 不写死，改为可运行时调：读 Documents/tune.txt 的 mapSpan=xxx，改完 2 秒内生效，不用重编。
-static float cfg_mapSpan = 120000.0f;   // 世界直径(毫米)；峡谷约 120m，泉水 ±55m 落在角落
+static float cfg_mapSpan = 120000.0f;
+// 世界坐标原点偏移（毫米）。
+// 小图坐标公式假设世界 (0,0) 落在小地图正中心，但实测我们的标记和游戏原生
+// 头像不是同心缩放 —— 中心点重合、越靠边缘偏得越多，说明真实原点不在中心，
+// 或者坐标轴比例和 mapSpan 对不上。这两个参数用来现场校正。
+static float cfg_mapOriginX = 0.0f;   // 世界 X 原点偏移；增大 → 标记整体左移
+static float cfg_mapOriginZ = 0.0f;   // 世界 Z 原点偏移；增大 → 标记整体上移
 static bool  调参定地图 = false;   // tune.txt 里给了 mapX/mapY/mapSize → 关掉自适配，别覆盖手工值
 static int   cfg_flip = 0;                 // 0=按我方阵营自动；1=强制不翻转；-1=强制翻转
 // 翻转只在「第一次拿到我方阵营样本」时标定一次，之后锁死。
@@ -695,6 +701,10 @@ static void 读调参() {
         float v = strtof(eq + 1, nullptr);
         if (!strncmp(k, "mapSpan", 7)) {
             if (v >= 20000.0f && v <= 400000.0f) cfg_mapSpan = v;
+        } else if (!strncmp(k, "mapOriginX", 10)) {
+            if (v >= -200000.0f && v <= 200000.0f) cfg_mapOriginX = v;
+        } else if (!strncmp(k, "mapOriginZ", 10)) {
+            if (v >= -200000.0f && v <= 200000.0f) cfg_mapOriginZ = v;
         } else if (!strncmp(k, "flip", 4)) {
             cfg_flip = (int)v;
         } else if (!strncmp(k, "mapX", 4)) {
@@ -2079,8 +2089,10 @@ static void 小图坐标(int x, int z, const ImVec4& 地图, float* 出X, float*
     // 地图.z = 宽, 地图.w = 高（小地图是矩形，不能只用一边）
     float 半宽 = 地图.z * 0.5f;
     float 半高 = 地图.w * 0.5f;
-    *出X = ((x * 翻转) / cfg_mapSpan) * 地图.z + 地图.x + 半宽;
-    *出Y = ((z * 翻转) / cfg_mapSpan) * (-地图.w) + 地图.y + 半高;
+    float wx = (float)x - cfg_mapOriginX;
+    float wz = (float)z - cfg_mapOriginZ;
+    *出X = ((wx * 翻转) / cfg_mapSpan) * 地图.z + 地图.x + 半宽;
+    *出Y = ((wz * 翻转) / cfg_mapSpan) * (-地图.w) + 地图.y + 半高;
 }
 
 // 野怪小图坐标：与小地图同一世界换算，不再单独用 /100000
