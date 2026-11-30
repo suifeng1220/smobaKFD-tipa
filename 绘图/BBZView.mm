@@ -27,7 +27,7 @@ void KernelLoggerSetHandler(void (^handler)(NSString *line));
 void KernelLogLine(const char *line);
 bool 游戏已连接(void);          // 模块基址 + pid + 任务端口 三件齐
 void 重连游戏进程(void);        // 清空端口与模块缓存，后台线程重扫（无内核动作）
-void 内核原语已就绪(void);      // kfd 初始化成功后打开内核读标志
+bool 内核原语已就绪(void);      // kfd 初始化成功后打开内核读标志，返回是否真就绪
 void 内核原语已失效(void);      // kfd 失败时确保内核读全部短路
 #ifdef __cplusplus
 }
@@ -2724,15 +2724,21 @@ static NSString *SLK_偏移摘要(BOOL 已校验) {
     KernelLogLine("内核: 开始 kfd 初始化...");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         [DOJailbreaker.sharedInstance run];
-        BOOL ok = ((DOJailbreaker *)DOJailbreaker.sharedInstance).isSuccess;
-        if (ok) {
-            内核原语已就绪();
-        } else {
-            内核原语已失效();
-        }
+        BOOL claimed = ((DOJailbreaker *)DOJailbreaker.sharedInstance).isSuccess;
+
+        // 关键：以 gPrimitives.kreadbuf 是否真的有值为准，不信 isSuccess。
+        // isSuccess 只说明 run 没报错，不代表原语真装上了。
+        BOOL primed = 内核原语已就绪();
+        if (!primed) 内核原语已失效();
+
         dispatch_async(dispatch_get_main_queue(), ^{
-            KernelLogLine(ok ? "内核: kfd 初始化成功，kread/kwrite 已接管"
-                             : "内核: kfd 初始化失败，仅能用 task_for_pid 读内存");
+            if (primed) {
+                KernelLogLine("内核: kfd 初始化成功，kread/kwrite 已接管");
+            } else if (claimed) {
+                KernelLogLine("内核: run 返回成功但原语为空 —— kopen 实际没跑通");
+            } else {
+                KernelLogLine("内核: kfd 初始化失败，仅能用 task_for_pid 读内存");
+            }
         });
     });
 }

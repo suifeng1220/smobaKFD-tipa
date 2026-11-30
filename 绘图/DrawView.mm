@@ -369,15 +369,17 @@ extern "C" bool kfd_jailbreak_primitives_ready(void) {
  * 所以即使 kopen 成功、gPrimitives 填好了，所有 核读 与 kread_ptr
  * 依然一路返回 0 —— 表现就是"kfd 跑成功了但读不到东西"。
  */
-extern "C" void 内核原语已就绪(void) {
-    if (!gPrimitives.kreadbuf) {
-        日志("⚠️ 内核原语已就绪被调用，但 gPrimitives.kreadbuf 仍为空");
-        return;
+extern "C" bool 内核原语已就绪(void) {
+    if (!gPrimitives.kreadbuf || !gPrimitives.kwritebuf) {
+        日志("⚠️ 内核原语未就绪：kread=%p kwrite=%p（kopen 没成功，内核读保持短路）",
+             (void *)gPrimitives.kreadbuf, (void *)gPrimitives.kwritebuf);
+        return false;
     }
     内核来源.store(2, std::memory_order_release);   // 2 = App 内 kfd exploit
     状态文字 = "内核就绪";
     日志("✅ 内核原语已接管：kread=%p kwrite=%p",
          (void *)gPrimitives.kreadbuf, (void *)gPrimitives.kwritebuf);
+    return true;
 }
 
 /* kfd 初始化失败时调用，确保所有内核读立刻短路返回 0，不去碰空指针 */
