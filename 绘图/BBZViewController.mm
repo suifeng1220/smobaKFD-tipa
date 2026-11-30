@@ -96,11 +96,26 @@ static unsigned 上次HUDContextId = 0;
     // 应用启动回调
     //log_debug(OS_LOG_DEFAULT, "- [BBZViewController application:%{public}@ didFinishLaunchingWithOptions:%{public}@]", application, launchOptions); // 记录日志
     @autoreleasepool {
-        // 设备已用 Dopamine(roothide) 越狱：内核在开机时就被拿下，kfd+physrw 已在内核里生效。
-        // 本进程一个内核动作都不做 —— 不跑 exploit、不接管原语表、不连 jailbreakd。
-        // 读游戏内存只走 entitlements 给的 task_for_pid + vm_read_overwrite。
-        KernelLogLine("HUD: 越狱已持有内核，本进程不做任何内核初始化");
-        NSLog(@"DH666 纯端口模式");
+        // 内核初始化。
+        //
+        // 为什么必须跑：王者荣耀有反调试保护（ACE / PT_DENY_ATTACH），
+        // task_for_pid 必然返回 KERN_FAILURE，task_for_pid 这条路对它无效。
+        // 实测对比：微信/QQ/CF/淘宝 的 set_process_debugged 都返回 0，
+        // 只有 com.tencent.smoba 返回 -1。
+        // 所以读游戏内存只能走内核 kread。
+        //
+        // 注意：这里跑的是 kopen()，会重新利用 physpuppet 制造悬挂 PTE。
+        // 如果本进程之前已经成功初始化过（isSuccess=YES），必须跳过 —— 二次
+        // 利用会在同一 pmap 上叠第二套悬挂 PTE，进程退出时必 panic。
+        // kopen 的失败路径已补上 krkw_free，fd 不会泄漏，重试是安全的。
+        if (!((DOJailbreaker *)DOJailbreaker.sharedInstance).isSuccess) {
+            KernelLogLine("HUD: 开始内核初始化（王者有反调试，task_for_pid 不可用）");
+            [DOJailbreaker.sharedInstance run];
+        } else {
+            KernelLogLine("HUD: 内核已就绪，跳过重复初始化");
+        }
+        BOOL kernelReady = ((DOJailbreaker *)DOJailbreaker.sharedInstance).isSuccess;
+        KernelLogLine(kernelReady ? "HUD: 内核就绪" : "HUD: 内核初始化失败，读内存不可用");
         self.BBZwindow = [[HonyWindow alloc] init];
         self.BBZwindow.frame = [[UIScreen mainScreen] bounds]; // 创建 HUDMainWindow，大小为屏幕大小
         //    sss();
