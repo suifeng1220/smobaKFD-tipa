@@ -366,7 +366,7 @@ extern "C" bool kfd_jailbreak_primitives_ready(void) {
  * 为什么需要这一步：内核可读() 的条件是
  *   内核来源 != 0 && gPrimitives.kreadbuf != nullptr
  * 而 内核来源 是 static atomic，初值 0 且没有任何地方赋值，
- * 所以即使 kopen 成功、gPrimitives 填好了，所有 核读*/kread_ptr
+ * 所以即使 kopen 成功、gPrimitives 填好了，所有 核读 与 kread_ptr
  * 依然一路返回 0 —— 表现就是"kfd 跑成功了但读不到东西"。
  */
 extern "C" void 内核原语已就绪(void) {
