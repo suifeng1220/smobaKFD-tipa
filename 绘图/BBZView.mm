@@ -2488,20 +2488,50 @@ static NSString *SLK_偏移摘要(BOOL 已校验) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
         [s->_heroCard setOn:NO animated:YES];
+
+        // onDenied 是 ready==NO 时由卡片自己触发的，但 ready 可能是建视图时的
+        // 陈旧快照。先实时复查一次：真连上了就直接放行，不要弹窗。
+        if (游戏已连接()) {
+            s->_heroCard.ready = YES;
+            if (s->_heroCard.onToggle) s->_heroCard.onToggle(YES);
+            return;
+        }
         [s 提示内核未就绪];
         [s->_terminal appendLog:@"主开关被拦截 · 还没连上游戏进程"];
     };
+
+    // 每秒同步一次连接状态。后台线程连上游戏后 ready 不会自动变，
+    // 靠这个定时器把「等待连接」刷成「已连接」，否则开关永远点不动。
+    __weak BBZView *weakTimer = self;
+    NSTimer *connTimer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+        __strong typeof(weakTimer) s = weakTimer;
+        if (!s) { [t invalidate]; return; }
+        BOOL ok = 游戏已连接();
+        if (s->_heroCard.ready != ok) {
+            s->_heroCard.ready = ok;
+            [s->_heroCard setStatusText:(ok ? @"已连接游戏" : @"等待连接")
+                                    sub:SLK_偏移摘要(ok)
+                                   live:ok];
+        }
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:connTimer forMode:NSRunLoopCommonModes];
 
     _heroCard.onToggle = ^(BOOL wantOn) {
         __strong typeof(weakSelf) s = weakSelf;
         if (!s) return;
 
+        // 实时复查，不依赖 _heroCard.ready 这个可能过期的快照：
+        // 后台线程连上游戏后 ready 不会自动更新，只看 ready 会把能用的状态误判成未连接。
         if (wantOn && !游戏已连接()) {
+            // 再给一次机会：强制重扫一次（不涉及内核动作）
+            [s 重连游戏进程];
             [s 提示内核未就绪];
             [s->_heroCard setOn:NO animated:YES];
             s->_isRemoteHUDActive = NO;
             return;
         }
+        // 连接有效，顺手把 ready 修正过来，后续点按不再被 onDenied 拦
+        s->_heroCard.ready = YES;
 
         s->_isRemoteHUDActive = wantOn;
         [s setHUDEnabled:wantOn];
