@@ -269,26 +269,64 @@ bool writeMemory(uint64_t address, const void* data, size_t size) {
 // 来源：0=未接 1=越狱内核 2=App 内 kfd exploit（后两种都不会再出现）
 static std::atomic<int> 内核来源{0};
 
+/*
+ * 内核可读判定。
+ *
+ * 两条路径都要认：
+ *   ① 直连模式：gPrimitives.kreadbuf 有值（kfd 的 sem_open 原语）
+ *   ② physrw 模式：只有 physreadbuf + vtophys
+ *
+ * 为什么必须加 ②：kopen 成功后 buildPhysRWPrimitive() 会调
+ * libjailbreak_physrw_pte_init()，而它内部（physrw_pte.c:161-164）会主动把
+ * gPrimitives.kreadbuf / kwritebuf 置 NULL，只留 physreadbuf/physwritebuf。
+ * 原来只判 kreadbuf，于是 physrw 明明建好了却判定成"内核不可读"，
+ * 所有 核读* 一路返回 0。
+ */
 static inline bool 内核可读() {
-    return 内核来源.load(std::memory_order_acquire) != 0 && gPrimitives.kreadbuf != nullptr;
+    if (内核来源.load(std::memory_order_acquire) == 0) return false;
+    if (gPrimitives.kreadbuf && gPrimitives.kwritebuf) return true;
+    if (gPrimitives.physreadbuf && gPrimitives.vtophys) return true;
+    return false;
 }
 
-// 内核读统一入口：只在 gPrimitives 真有时才走，空指针一律返回 0（kfd 的 kread 空指针会崩）
+/* 内核读统一入口：直连优先，其次 physrw 逐页转 PA */
+static inline bool 核读缓冲(uint64_t 地址, void* 输出, size_t 大小) {
+    if (!输出 || !大小 || !内核可读()) return false;
+
+    /* ① 直连 */
+    if (gPrimitives.kreadbuf) {
+        return gPrimitives.kreadbuf(地址, 输出, 大小) == 0;
+    }
+
+    /* ② physrw：逐页 vtophys -> physreadbuf
+     *    必须逐页，因为相邻虚拟页的物理页不一定连续（压缩页会打破假设） */
+    uint8_t *out = (uint8_t *)输出;
+    uint64_t done = 0;
+    const uint64_t 页大小 = 0x4000;              /* A9+ 内核 16K 页 */
+    uint64_t ttep = kconstant(cpuTTEP);
+    if (!ttep) return false;
+
+    while (done < 大小) {
+        uint64_t cur = 地址 + done;
+        uint64_t 页内 = 页大小 - (cur & (页大小 - 1));
+        uint64_t chunk = (大小 - done < 页内) ? (大小 - done) : 页内;
+
+        uint64_t pa = gPrimitives.vtophys(ttep, cur);
+        if (!pa) return false;                    /* 未映射，安全失败 */
+        if (gPrimitives.physreadbuf(pa, out + done, chunk) != 0) return false;
+        done += chunk;
+    }
+    return true;
+}
+
 static inline uint32_t 核读32(uint64_t 地址) {
-    if (!内核可读()) return 0;
     uint32_t v = 0;
-    return gPrimitives.kreadbuf(地址, &v, sizeof(v)) == 0 ? v : 0;
+    return 核读缓冲(地址, &v, sizeof(v)) ? v : 0;
 }
 
 static inline uint64_t 核读64(uint64_t 地址) {
-    if (!内核可读()) return 0;
     uint64_t v = 0;
-    return gPrimitives.kreadbuf(地址, &v, sizeof(v)) == 0 ? v : 0;
-}
-
-static inline bool 核读缓冲(uint64_t 地址, void* 输出, size_t 大小) {
-    if (!内核可读()) return false;
-    return gPrimitives.kreadbuf(地址, 输出, 大小) == 0;
+    return 核读缓冲(地址, &v, sizeof(v)) ? v : 0;
 }
 
 // 内核指针（PAC 解签）
@@ -355,9 +393,10 @@ void 日志(const char* fmt, ...) {
 // 原来那套 接注入原语()/接越狱内核()/jbclient_initialize_primitives() 已整段删除。
 
 extern "C" bool kfd_jailbreak_primitives_ready(void) {
-    // 现在是真判断：gPrimitives.kreadbuf 有值才算就绪。
-    // 之前恒返回 false，导致调用方永远不会去跑 kfd。
-    return gPrimitives.kreadbuf != nullptr;
+    // 真判断：直连(kreadbuf) 或 physrw(physreadbuf+vtophys) 任一可用即就绪。
+    if (gPrimitives.kreadbuf && gPrimitives.kwritebuf) return true;
+    if (gPrimitives.physreadbuf && gPrimitives.vtophys) return true;
+    return false;
 }
 
 /*
@@ -370,15 +409,22 @@ extern "C" bool kfd_jailbreak_primitives_ready(void) {
  * 依然一路返回 0 —— 表现就是"kfd 跑成功了但读不到东西"。
  */
 extern "C" bool 内核原语已就绪(void) {
-    if (!gPrimitives.kreadbuf || !gPrimitives.kwritebuf) {
-        日志("⚠️ 内核原语未就绪：kread=%p kwrite=%p（kopen 没成功，内核读保持短路）",
-             (void *)gPrimitives.kreadbuf, (void *)gPrimitives.kwritebuf);
+    bool 直连 = (gPrimitives.kreadbuf && gPrimitives.kwritebuf);
+    bool 物理 = (gPrimitives.physreadbuf && gPrimitives.physwritebuf && gPrimitives.vtophys);
+
+    if (!直连 && !物理) {
+        日志("⚠️ 内核原语未就绪：kread=%p kwrite=%p physread=%p physwrite=%p vtophys=%p",
+             (void *)gPrimitives.kreadbuf, (void *)gPrimitives.kwritebuf,
+             (void *)gPrimitives.physreadbuf, (void *)gPrimitives.physwritebuf,
+             (void *)gPrimitives.vtophys);
         return false;
     }
     内核来源.store(2, std::memory_order_release);   // 2 = App 内 kfd exploit
     状态文字 = "内核就绪";
-    日志("✅ 内核原语已接管：kread=%p kwrite=%p",
-         (void *)gPrimitives.kreadbuf, (void *)gPrimitives.kwritebuf);
+    日志("✅ 内核原语已接管：直连=%d 物理=%d kread=%p physread=%p vtophys=%p",
+         直连 ? 1 : 0, 物理 ? 1 : 0,
+         (void *)gPrimitives.kreadbuf, (void *)gPrimitives.physreadbuf,
+         (void *)gPrimitives.vtophys);
     return true;
 }
 
