@@ -1518,6 +1518,58 @@ static int 读实体坐标(uint64_t 实体, unsigned* X, unsigned* Z) {
         uint64_t 来源 = 0;
         if (坐标解密器::State().读(实体, &ux, &uz, &来源)) { 有主 = true; 主源 = 来源; }
     }
+    /*
+     * 一级半：小糊涂 v71 的默认主链（反汇编 0x100085C68 写死的候选）。
+     *
+     *   ent + 0xA8  → obj1
+     *   obj1 + 0x10 → obj2
+     *   obj2 + 0x44 = X (int 毫米)
+     *   obj2 + 0x4C = Z (int 毫米)
+     *
+     * 同一对象里还有一对备选 obj2+0x2C / +0x34，v71 不知道哪对是实时的，
+     * 两对都留着 —— 这里也照做。
+     */
+    if (!有主) {
+        uint64_t obj1 = vm_read<uint64_t>(实体 + 0xA8);
+        if (IsValidAddr(obj1)) {
+            uint64_t obj2 = vm_read<uint64_t>(obj1 + 0x10);
+            if (IsValidAddr(obj2)) {
+                int x = vm_read<int>(obj2 + 0x44);
+                int z = vm_read<int>(obj2 + 0x4C);
+                if (坐标合理(x) && 坐标合理(z) && !(x == 0 && z == 0)) {
+                    ux = (unsigned)x; uz = (unsigned)z; 主源 = 0xA8; 有主 = true;
+                }
+                if (!有主) {
+                    int x2 = vm_read<int>(obj2 + 0x2C);
+                    int z2 = vm_read<int>(obj2 + 0x34);
+                    if (坐标合理(x2) && 坐标合理(z2) && !(x2 == 0 && z2 == 0)) {
+                        ux = (unsigned)x2; uz = (unsigned)z2; 主源 = 0xA82C; 有主 = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /*
+     * 一级再备选：实体自身 +0x2B8 起是一组 float 米（x, y, z），×1000 转毫米。
+     * v71 的 0x100088E80 就读这里：一次读 12 字节，取第 1 和第 3 个 int32
+     * 的位模式当 float（跳过中间的高度）。校验：|v| 在 (0.001, 400) 之间。
+     */
+    if (!有主) {
+        int raw0 = vm_read<int>(实体 + 0x2B8);
+        int raw2 = vm_read<int>(实体 + 0x2C0);
+        float f0, f2;
+        memcpy(&f0, &raw0, 4);
+        memcpy(&f2, &raw2, 4);
+        if (isfinite(f0) && isfinite(f2)
+            && fabsf(f0) > 0.001f && fabsf(f0) < 400.0f
+            && fabsf(f2) > 0.001f && fabsf(f2) < 400.0f) {
+            ux = (unsigned)(int)(f0 * 1000.0f);
+            uz = (unsigned)(int)(f2 * 1000.0f);
+            主源 = 0x2B8; 有主 = true;
+        }
+    }
+
     // 二级：实测链。0x230 是主偏移，另带 +0x30 / +0x20 两个候选 ——
     //   #177 版实测有效的正是这套"取第一个能读出合法坐标的候选"，当时 pos.log 坐标连续变化、测速 3.5m/s。
     if (!有主) {
@@ -1733,10 +1785,27 @@ static bool 读矩阵(uint64_t 模块, float* 矩阵) {
 }
 
 // 投影：世界坐标(int/1000) → 屏幕像素
+/*
+ * 世界坐标(毫米) -> 屏幕像素。
+ *
+ * 公式逐指令对齐小糊涂 v71 的 0x1000875D0：
+ *     w     = m[2]*x + m[10]*z + m[14]
+ *     clipX = (m[0]*x + m[8]*z + m[12]) / w
+ *     clipY = (m[1]*x + m[9]*z + m[13]) / w
+ *     px    = (1 + clipX) * W * 0.5
+ *     py    = (1 - clipY) * H * 0.5
+ *
+ * 【修正记录】之前这里写的是 m[3]/m[11]/m[15] 算 w —— 那是矩阵第四行，
+ * 不是投影的 w 分量。用错分量后透视除法全乱，坐标被投到屏幕外，
+ * 表现就是"屏内实体数 = 0"，一个框都画不出来。
+ *
+ * v71 的校验只有 w 有限且 >= 0.001，不做 NDC 钳制、也不要求 m15==0，
+ * 越界交给调用方判断。
+ */
 static bool 投影(const float* m, int 世界X, int 世界Z, float* 屏X, float* 屏Y, float 宽, float 高) {
     float x = 世界X / 1000.0f;
     float z = 世界Z / 1000.0f;
-    float w = m[3] * x + m[11] * z + m[15];
+    float w = m[2] * x + m[10] * z + m[14];
     if (!isfinite(w) || w < 0.001f) return false;
     float inv = 1.0f / w;
     float px = (m[0] * x + m[8] * z + m[12]) * inv;
