@@ -2524,7 +2524,7 @@ static NSString *SLK_偏移摘要(BOOL 已校验) {
         // 后台线程连上游戏后 ready 不会自动更新，只看 ready 会把能用的状态误判成未连接。
         if (wantOn && !游戏已连接()) {
             // 再给一次机会：强制重扫一次（不涉及内核动作）
-            [s 重连游戏进程];
+            重连游戏进程();
             [s 提示内核未就绪];
             [s->_heroCard setOn:NO animated:YES];
             s->_isRemoteHUDActive = NO;
