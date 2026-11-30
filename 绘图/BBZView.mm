@@ -2731,8 +2731,8 @@ static NSString *SLK_偏移摘要(BOOL 已校验) {
             内核原语已失效();
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            KernelLogLine(ok ? @"内核: kfd 初始化成功，kread/kwrite 已接管"
-                             : @"内核: kfd 初始化失败，仅能用 task_for_pid 读内存");
+            KernelLogLine(ok ? "内核: kfd 初始化成功，kread/kwrite 已接管"
+                             : "内核: kfd 初始化失败，仅能用 task_for_pid 读内存");
         });
     });
 }
